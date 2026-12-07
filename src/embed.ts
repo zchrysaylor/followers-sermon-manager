@@ -4,15 +4,17 @@ import { EmbedApp, parseEmbedLimit } from "./pages/EmbedApp.js";
 import { SermonApi } from "./services/api.js";
 import { AudioAutoPauseLayer } from "./services/browser.js";
 
-export const Main = Layer.suspend(() =>
-  Layer.mergeAll(
+export const Main = Layer.suspend(() => {
+  const container = document.getElementById("app")!;
+  container.replaceChildren();
+  return Layer.mergeAll(
     BrowserHost.mount(
       EmbedApp,
       { limit: parseEmbedLimit(window.location.search) },
-      document.getElementById("app")!,
+      container,
     ),
     AudioAutoPauseLayer,
-  ),
-).pipe(Layer.provide(SermonApi.layer));
+  );
+}).pipe(Layer.provide(SermonApi.layer));
 
 Layer.launch(Main).pipe(Effect.runFork);
