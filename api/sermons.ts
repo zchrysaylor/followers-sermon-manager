@@ -9,18 +9,20 @@ import {
 import { R2Storage } from "../lib/r2.js";
 
 const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
+const NON_NEGATIVE_INT_REGEX = /^(?:0|[1-9]\d*)$/;
 const MAX_PAGE_LIMIT = 100;
 
-function parsePositiveIntParam(
+function parseIntParam(
   raw: string | Array<string> | undefined,
   name: string,
+  pattern: RegExp,
   max?: number,
 ): Effect.Effect<number | undefined, BadRequestError> {
   if (raw === undefined) {
     return Effect.succeed(undefined);
   }
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== "string" || !POSITIVE_INT_REGEX.test(value)) {
+  if (typeof value !== "string" || !pattern.test(value)) {
     return Effect.fail(
       new BadRequestError({ message: `Invalid ${name} parameter` }),
     );
@@ -44,21 +46,35 @@ export function createSermonsHandler(
       { route: "/api/sermons", methods: ["GET"] },
       Effect.gen(function* () {
         const query = req.query ?? {};
-        const limit = yield* parsePositiveIntParam(
+        const limit = yield* parseIntParam(
           query.limit,
           "limit",
+          POSITIVE_INT_REGEX,
           MAX_PAGE_LIMIT,
         );
-        const page = (yield* parsePositiveIntParam(query.page, "page")) ?? 1;
+        const offset = yield* parseIntParam(
+          query.offset,
+          "offset",
+          NON_NEGATIVE_INT_REGEX,
+        );
+        const page =
+          (yield* parseIntParam(query.page, "page", POSITIVE_INT_REGEX)) ?? 1;
 
         const storage = yield* R2Storage;
         const allSermons = yield* storage.getSermons();
         const total = allSermons.length;
 
-        const start = limit !== undefined ? (page - 1) * limit : 0;
+        const start =
+          offset !== undefined
+            ? offset
+            : limit !== undefined
+              ? (page - 1) * limit
+              : 0;
         const end = limit !== undefined ? start + limit : total;
         const sermons =
-          limit !== undefined ? allSermons.slice(start, end) : allSermons;
+          limit !== undefined || offset !== undefined
+            ? allSermons.slice(start, end)
+            : allSermons;
         const hasMore = limit !== undefined ? end < total : false;
 
         res.setHeader("Content-Type", "application/json; charset=utf-8");

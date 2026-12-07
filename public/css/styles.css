@@ -14,6 +14,43 @@ body {
   min-height: 100vh;
 }
 
+body.embed {
+  margin: 0;
+  padding: 1rem;
+  min-height: auto;
+}
+
+body.embed .container {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+body.embed header,
+body.embed nav {
+  display: none;
+}
+
+body.embed .sermon-card {
+  margin-bottom: 1rem;
+}
+
+body.embed .sermon-card:last-child {
+  margin-bottom: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .container {
   max-width: 800px;
   margin: 0 auto;
@@ -96,10 +133,17 @@ textarea {
   background-color: #f5f4f0;
 }
 
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #2eada8;
+  outline-offset: 2px;
+}
+
 input:focus,
 textarea:focus {
-  outline: none;
-  border-color: #3498db;
+  border-color: #2eada8;
 }
 
 textarea {
@@ -124,12 +168,20 @@ button:hover {
 }
 
 button.secondary {
-  background-color: #95a5a6;
+  background-color: #7f8c8d;
   margin-left: 1rem;
 }
 
 button.secondary:hover {
-  background-color: #7f8c8d;
+  background-color: #6c7a7b;
+}
+
+button.delete {
+  background-color: #dc5284;
+}
+
+button.delete:hover {
+  background-color: #c23b6c;
 }
 
 button:disabled {
@@ -138,23 +190,24 @@ button:disabled {
 }
 
 .error {
-  color: #e74c3c;
+  color: #c0392b;
   margin-top: 0.5rem;
 }
 
 .success {
-  color: #27ae60;
+  color: #1e8449;
   margin-top: 0.5rem;
 }
 
 .info {
-  color: #3498db;
+  color: #21618c;
   margin-top: 0.5rem;
   font-size: 0.875rem;
 }
 
 .message {
   margin-top: 1rem;
+  margin-bottom: 1rem;
   padding: 1rem;
   border-radius: 4px;
 }
@@ -162,11 +215,19 @@ button:disabled {
 .message.success {
   background-color: #d4edda;
   border: 1px solid #c3e6cb;
+  color: #155724;
 }
 
 .message.error {
   background-color: #f8d7da;
   border: 1px solid #f5c6cb;
+  color: #721c24;
+}
+
+.message.info {
+  background-color: #d9edf7;
+  border: 1px solid #bce8f1;
+  color: #1b5e7a;
 }
 
 .hidden {
@@ -178,6 +239,7 @@ button:disabled {
 }
 
 .progress-bar {
+  position: relative;
   width: 100%;
   height: 8px;
   background-color: #ecf0f1;
@@ -187,15 +249,17 @@ button:disabled {
 
 .progress-fill {
   height: 100%;
-  background-color: #3498db;
-  transition: width 0.3s ease;
+  background-color: #2eada8;
+  transition: width 0.2s ease;
   width: 0%;
 }
 
+.progress-text,
 #progress-text {
+  display: block;
   text-align: center;
   margin-top: 0.5rem;
-  color: #7f8c8d;
+  color: #555;
   font-size: 0.875rem;
 }
 
@@ -215,7 +279,7 @@ button:disabled {
 }
 
 .sermon-meta {
-  color: #7f8c8d;
+  color: #5f6c6d;
   font-size: 0.875rem;
   margin-bottom: 1rem;
 }
@@ -242,11 +306,15 @@ button:disabled {
   left: 0;
   right: 0;
   height: 40px;
-  background: linear-gradient(transparent, white);
+  background: linear-gradient(transparent, #f5f4f0);
 }
 
-.read-more {
-  color: #3498db;
+button.read-more {
+  background: none;
+  color: #21618c;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
   cursor: pointer;
   font-size: 0.875rem;
   font-weight: 500;
@@ -254,7 +322,8 @@ button:disabled {
   margin-bottom: 1rem;
 }
 
-.read-more:hover {
+button.read-more:hover {
+  background: none;
   text-decoration: underline;
 }
 
@@ -268,28 +337,52 @@ audio {
   gap: 0.5rem;
   margin-top: 1rem;
   padding-top: 1rem;
-  border-top: 1px solid #ecf0f1;
+  border-top: 1px solid #e0ded7;
 }
 
-/* Sermon editor */
-#edit-dialog {
-  margin: auto;
-  width: min(700px, calc(100% - 2rem));
+.sermon-actions button {
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+}
+
+/* Effect UI Kit Dialog & AlertDialog */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 100;
+}
+
+.dialog-viewport {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  z-index: 101;
+  overflow-y: auto;
+}
+
+.dialog-popup {
+  width: min(700px, 100%);
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2rem;
   border: none;
   border-radius: 8px;
   background: #eae8e1;
   color: #333;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
-#edit-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.6);
+.dialog-popup.confirm-dialog {
+  width: min(460px, 100%);
 }
 
-body:has(#edit-dialog[open]) {
-  overflow: hidden;
+.confirm-description {
+  margin-bottom: 1.5rem;
+  color: #444;
 }
 
 #edit-fields {
@@ -300,6 +393,8 @@ body:has(#edit-dialog[open]) {
 #edit-audio-link {
   color: #258e89;
   overflow-wrap: anywhere;
+  display: inline-block;
+  margin-bottom: 0.5rem;
 }
 
 .edit-form-actions {
@@ -312,24 +407,14 @@ body:has(#edit-dialog[open]) {
   margin-left: 0;
 }
 
-.sermon-actions button {
-  padding: 0.5rem 1rem;
-  font-size: 0.875rem;
-}
-
-.sermon-actions button.delete {
-  background-color: #dc5284;
-  /* background-color: #e74c3c; */
-}
-
-.sermon-actions button.delete:hover {
-  background-color: #d42b69;
-}
-
 .loading {
   text-align: center;
-  color: #7f8c8d;
+  color: #b7b5ad;
   padding: 2rem;
+}
+
+section .loading {
+  color: #5f6c6d;
 }
 
 .pagination {
@@ -360,7 +445,7 @@ body:has(#edit-dialog[open]) {
 
 .help-text {
   display: block;
-  color: #888;
+  color: #666;
   font-size: 0.875rem;
   margin-top: 0.25rem;
 }
@@ -375,7 +460,7 @@ body:has(#edit-dialog[open]) {
     padding: 1.5rem;
   }
 
-  #edit-dialog {
+  .dialog-popup {
     padding: 1.5rem;
   }
 

@@ -452,6 +452,8 @@ test("sermons endpoint validates pagination params, computes exact hasMore, and 
     { page: "0" },
     { page: "-1" },
     { page: "abc" },
+    { offset: "-1" },
+    { offset: "abc" },
     { limit: "0" },
     { limit: "101" },
     { limit: "NaN" },
@@ -460,6 +462,19 @@ test("sermons endpoint validates pagination params, computes exact hasMore, and 
     assert.equal(bad.statusCode, 400);
     assert.equal(bad.headers["Cache-Control"], undefined);
   }
+
+  // Offset pagination returns exact slice and accurate hasMore
+  const offsetSlice = await call(sermons, {
+    method: "GET",
+    query: { offset: "1", limit: "1" },
+  });
+  assert.equal(offsetSlice.statusCode, 200);
+  assert.deepEqual(
+    offsetSlice.body.sermons.map((s) => s.id),
+    ["s-old"],
+  );
+  assert.equal(offsetSlice.body.total, 2);
+  assert.equal(offsetSlice.body.hasMore, false);
 
   // Exact multiple of limit: total=2, limit=2 -> hasMore MUST be false
   const exact = await call(sermons, { method: "GET", query: { limit: "2" } });

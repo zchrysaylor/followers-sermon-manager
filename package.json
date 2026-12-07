@@ -12,7 +12,7 @@
     "build:api": "tsc -p tsconfig.api.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "bun run build:api && node --test tests/*.test.cjs",
+    "test": "bun run build:api && node --test tests/*.test.cjs && bun test tests/*.test.ts",
     "check": "bun run build && bun run format:check && bun run test",
     "deploy": "vercel --prod",
     "deploy:cloud": "vercel --prod --yes --token=\"$VERCEL_TOKEN\""
