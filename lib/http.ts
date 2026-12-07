@@ -1,5 +1,13 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { Cause, Effect, Exit, Layer, Predicate, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  Layer,
+  ManagedRuntime,
+  Predicate,
+  Schema,
+} from "effect";
 import { AuthService } from "./auth.js";
 import { AppConfig } from "./config.js";
 import {
@@ -13,18 +21,62 @@ import { DEFAULT_FEED_SELF_URL } from "./rss.js";
 
 const SAFE_HOST_REGEX = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
 
+export type AuthServices = AppConfig | AuthService;
+export type AppServices = AppConfig | AuthService | R2Storage;
+
+export const AuthLiveLayer: Layer.Layer<AuthServices> = AuthService.layer.pipe(
+  Layer.provideMerge(AppConfig.layer),
+  Layer.provideMerge(RedactingLoggerLayer),
+);
+
 export const AppLiveLayer: Layer.Layer<AppServices, AppConfigError> =
   Layer.mergeAll(AuthService.layer, R2Storage.layer).pipe(
     Layer.provideMerge(AppConfig.layer),
     Layer.provideMerge(RedactingLoggerLayer),
   );
 
-export type AppServices = AppConfig | AuthService | R2Storage;
+// Reuse warm-instance runtimes for the default production layers so S3Client
+// and config are not rebuilt on every serverless invocation.
+const liveMemoMap = Layer.makeMemoMapUnsafe();
+let cachedAuthRuntime: ManagedRuntime.ManagedRuntime<
+  AuthServices,
+  never
+> | null = null;
+let cachedAppRuntime: ManagedRuntime.ManagedRuntime<
+  AppServices,
+  AppConfigError
+> | null = null;
+
+function getAuthRuntime(): ManagedRuntime.ManagedRuntime<AuthServices, never> {
+  if (cachedAuthRuntime === null) {
+    cachedAuthRuntime = ManagedRuntime.make(AuthLiveLayer, {
+      memoMap: liveMemoMap,
+    });
+  }
+  return cachedAuthRuntime;
+}
+
+function getAppRuntime(): ManagedRuntime.ManagedRuntime<
+  AppServices,
+  AppConfigError
+> {
+  if (cachedAppRuntime === null) {
+    cachedAppRuntime = ManagedRuntime.make(AppLiveLayer, {
+      memoMap: liveMemoMap,
+    });
+  }
+  return cachedAppRuntime;
+}
 
 export const parseJsonBody = Effect.fnUntraced(function* (
   req: VercelRequest,
 ): Effect.fn.Return<Record<string, unknown>, BadRequestError> {
-  let body: unknown = (req as { body?: unknown }).body;
+  // @vercel/node defines `req.body` as a lazy getter that throws ApiError(400)
+  // when Content-Type is application/json and the payload is malformed JSON.
+  let body: unknown = yield* Effect.try({
+    try: () => (req as { body?: unknown }).body,
+    catch: () => new BadRequestError({ message: "Invalid JSON body" }),
+  });
   if (typeof body === "string") {
     body = yield* Effect.try({
       try: () => JSON.parse(body as string) as unknown,
@@ -96,12 +148,12 @@ export interface VercelHandlerOptions {
   readonly internalErrorMessage?: string;
 }
 
-export async function runVercelHandler(
+export async function runVercelHandler<R>(
   req: VercelRequest,
   res: VercelResponse,
   options: VercelHandlerOptions,
-  program: Effect.Effect<VercelResponse | void, ApiHandlerError, AppServices>,
-  layer: Layer.Layer<AppServices, AppConfigError> = AppLiveLayer,
+  program: Effect.Effect<VercelResponse | void, ApiHandlerError, R>,
+  layer: Layer.Layer<R, AppConfigError>,
 ): Promise<VercelResponse> {
   if (options.noStore) {
     res.setHeader("Cache-Control", "no-store");
@@ -113,12 +165,30 @@ export async function runVercelHandler(
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const exit = await Effect.runPromiseExit(
-    program.pipe(
-      Effect.annotateLogs({ route: options.route, method }),
-      Effect.provide(layer),
-    ),
+  const annotated = program.pipe(
+    Effect.annotateLogs({ route: options.route, method }),
   );
+
+  let exit: Exit.Exit<VercelResponse | void, ApiHandlerError>;
+  if ((layer as unknown) === AuthLiveLayer) {
+    exit = await getAuthRuntime().runPromiseExit(
+      annotated as Effect.Effect<
+        VercelResponse | void,
+        ApiHandlerError,
+        AuthServices
+      >,
+    );
+  } else if ((layer as unknown) === AppLiveLayer) {
+    exit = await getAppRuntime().runPromiseExit(
+      annotated as Effect.Effect<
+        VercelResponse | void,
+        ApiHandlerError,
+        AppServices
+      >,
+    );
+  } else {
+    exit = await Effect.runPromiseExit(annotated.pipe(Effect.provide(layer)));
+  }
 
   if (Exit.isSuccess(exit)) {
     return res;

@@ -7,7 +7,6 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { Context, Effect, Layer, Predicate, Schema } from "effect";
-import { normalizePublicUrl } from "../shared/format.js";
 import {
   PodcastMetaSchema,
   SermonSchema,
@@ -125,18 +124,6 @@ function normalizeLegacySermonEntry(raw: unknown): unknown {
   const { keywords: _invalid, ...rest } = entry;
   return rest;
 }
-
-export const r2 = new S3Client({
-  region: "auto",
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID ?? "",
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? "",
-  },
-});
-
-export const BUCKET = process.env.R2_BUCKET_NAME ?? "";
-export const PUBLIC_URL = normalizePublicUrl(process.env.R2_PUBLIC_URL ?? "");
 
 export function makeR2StorageService(options: {
   readonly client: S3Client;
@@ -436,44 +423,4 @@ export class R2Storage extends Context.Service<R2Storage, R2StorageService>()(
   static readonly testLayer = (
     service: R2StorageService,
   ): Layer.Layer<R2Storage> => Layer.succeed(R2Storage, service);
-}
-
-const defaultStorage = makeR2StorageService({
-  client: r2,
-  getBucket: () => process.env.R2_BUCKET_NAME || BUCKET,
-  getPublicUrl: () =>
-    normalizePublicUrl(process.env.R2_PUBLIC_URL || PUBLIC_URL),
-});
-
-export async function getSermons(): Promise<Array<Sermon>> {
-  return Effect.runPromise(defaultStorage.getSermons());
-}
-
-export async function getSermonsSnapshot(): Promise<SermonsSnapshot> {
-  return Effect.runPromise(defaultStorage.getSermonsSnapshot());
-}
-
-export async function putSermons(
-  sermons: ReadonlyArray<Sermon>,
-  etag: string | null,
-): Promise<void> {
-  return Effect.runPromise(defaultStorage.putSermons(sermons, etag));
-}
-
-export async function createPresignedUploadUrl(
-  key: string,
-  contentType: string,
-  expiresInSeconds: number = 10 * 60,
-): Promise<string> {
-  return Effect.runPromise(
-    defaultStorage.createPresignedUploadUrl(key, contentType, expiresInSeconds),
-  );
-}
-
-export async function deleteAudio(key: string): Promise<void> {
-  return Effect.runPromise(defaultStorage.deleteAudio(key));
-}
-
-export async function getPodcastMeta(): Promise<PodcastMeta | null> {
-  return Effect.runPromise(defaultStorage.getPodcastMeta());
 }

@@ -1,31 +1,57 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getSermons, getPodcastMeta } from "../lib/r2";
-import { generateRssFeed } from "../lib/rss";
+import { Effect, type Layer } from "effect";
+import { AppConfig } from "../lib/config.js";
+import { AppConfigError, ServiceUnavailableError } from "../lib/errors.js";
+import {
+  AppLiveLayer,
+  resolveFeedSelfUrl,
+  runVercelHandler,
+  type AppServices,
+} from "../lib/http.js";
+import { R2Storage } from "../lib/r2.js";
+import { generateRssFeed } from "../lib/rss.js";
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export function createFeedHandler(
+  layer: Layer.Layer<AppServices, AppConfigError> = AppLiveLayer,
+): (req: VercelRequest, res: VercelResponse) => Promise<VercelResponse> {
+  return (req, res) =>
+    runVercelHandler(
+      req,
+      res,
+      { route: "/api/feed", methods: ["GET", "HEAD"] },
+      Effect.gen(function* () {
+        const storage = yield* R2Storage;
+        const config = yield* AppConfig;
+        const [sermons, meta] = yield* Effect.all(
+          [storage.getSermons(), storage.getPodcastMeta()],
+          { concurrency: "unbounded" },
+        );
 
-  try {
-    const sermons = await getSermons();
-    const meta = await getPodcastMeta();
+        if (!meta) {
+          return yield* new ServiceUnavailableError({
+            message:
+              "Podcast metadata not configured, ensure uploaded podcastMeta.json in the R2 bucket",
+          });
+        }
 
-    if (!meta) {
-      return res.status(503).json({
-        error:
-          "Podcast metadata not configured, ensure uploaded podcastMeta.json in the R2 bucket",
-      });
-    }
+        const selfUrl = resolveFeedSelfUrl(req, config.feedSelfUrl);
+        const rss = generateRssFeed(sermons, meta, selfUrl);
 
-    const rss = generateRssFeed(sermons, meta);
+        res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+        res.setHeader(
+          "Cache-Control",
+          "s-maxage=300, stale-while-revalidate=600",
+        );
+        res.setHeader("Access-Control-Allow-Origin", "*");
 
-    res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
-    return res.status(200).send(rss);
-  } catch (error: any) {
-    console.error("Feed error:", error);
-    return res
-      .status(500)
-      .json({ error: "Internal server error", details: error.message });
-  }
+        if (req.method === "HEAD") {
+          return res.status(200).end();
+        }
+        return res.status(200).send(rss);
+      }),
+      layer,
+    );
 }
+
+const handler = createFeedHandler();
+export default handler;

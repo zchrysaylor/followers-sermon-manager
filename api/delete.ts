@@ -1,71 +1,82 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { authenticateRequest } from "../lib/auth";
+import { Effect, type Layer } from "effect";
+import { AuthService } from "../lib/auth.js";
+import { AppConfigError, NotFoundError } from "../lib/errors.js";
 import {
-  getSermonsSnapshot,
-  putSermons,
-  deleteAudio,
-  PUBLIC_URL,
-  SermonsConflictError,
-} from "../lib/r2";
-import { safeError } from "../lib/logger";
+  AppLiveLayer,
+  decodeRequestBody,
+  runVercelHandler,
+  type AppServices,
+} from "../lib/http.js";
+import { R2Storage } from "../lib/r2.js";
+import { extractSafeAudioKey } from "../shared/format.js";
+import { DeleteSermonRequestSchema } from "../shared/schemas.js";
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== "DELETE") {
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export function createDeleteHandler(
+  layer: Layer.Layer<AppServices, AppConfigError> = AppLiveLayer,
+): (req: VercelRequest, res: VercelResponse) => Promise<VercelResponse> {
+  return (req, res) =>
+    runVercelHandler(
+      req,
+      res,
+      { route: "/api/delete", methods: ["DELETE"], noStore: true },
+      Effect.gen(function* () {
+        const auth = yield* AuthService;
+        yield* auth.authenticateRequest(req);
 
-  const auth = authenticateRequest(req);
-  if (!auth.ok) {
-    if (auth.status === 429) {
-      if (auth.retryAfterSeconds) {
-        res.setHeader("Retry-After", String(auth.retryAfterSeconds));
-      }
-      return res.status(429).json({ error: auth.error });
-    }
-    return res.status(401).json({ error: auth.error });
-  }
+        const { id } = yield* decodeRequestBody(
+          req,
+          DeleteSermonRequestSchema,
+          "Missing or invalid sermon ID",
+        );
 
-  try {
-    const { id } = req.body;
+        const storage = yield* R2Storage;
+        const { sermons, etag } = yield* storage.getSermonsSnapshot();
+        const sermonIndex = sermons.findIndex((s) => s.id === id);
+        if (sermonIndex === -1) {
+          return yield* new NotFoundError({ message: "Sermon not found" });
+        }
 
-    if (!id) {
-      return res.status(400).json({ error: "Missing sermon ID" });
-    }
+        const sermon = sermons[sermonIndex];
+        const remaining = sermons.filter((_, index) => index !== sermonIndex);
 
-    const { sermons, etag } = await getSermonsSnapshot();
-    const sermonIndex = sermons.findIndex((s) => s.id === id);
+        // Save updated metadata before deleting audio so a conflict leaves the
+        // still-published sermon playable.
+        yield* storage.putSermons(remaining, etag);
 
-    if (sermonIndex === -1) {
-      return res.status(404).json({ error: "Sermon not found" });
-    }
+        const audioKey = extractSafeAudioKey(
+          sermon.audioUrl,
+          storage.publicUrl,
+        );
+        if (audioKey !== null) {
+          const stillReferenced = remaining.some(
+            (other) =>
+              extractSafeAudioKey(other.audioUrl, storage.publicUrl) ===
+              audioKey,
+          );
+          if (!stillReferenced) {
+            yield* storage
+              .deleteAudio(audioKey)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logError(
+                    "Failed to delete sermon audio object",
+                    error,
+                  ),
+                ),
+              );
+          }
+        } else {
+          yield* Effect.logWarning(
+            `Skipped R2 audio deletion for sermon ${sermon.id} with invalid audioUrl`,
+          );
+        }
 
-    const sermon = sermons[sermonIndex];
-
-    // Extract the key from the audio URL
-    const audioKey = sermon.audioUrl.replace(`${PUBLIC_URL}/`, "");
-
-    // Remove sermon from array
-    sermons.splice(sermonIndex, 1);
-
-    // Save updated sermons.json
-    await putSermons(sermons, etag);
-
-    // Only remove audio after the metadata deletion succeeds. A conflict must
-    // leave the still-published sermon playable.
-    try {
-      await deleteAudio(audioKey);
-    } catch (error: unknown) {
-      safeError("DELETE_SERMON_AUDIO", error);
-    }
-
-    return res.status(200).json({ message: "Sermon deleted successfully" });
-  } catch (error: any) {
-    if (error instanceof SermonsConflictError) {
-      return res.status(409).json({ error: error.message });
-    }
-    safeError("DELETE_SERMON", error);
-    return res
-      .status(500)
-      .json({ error: "Internal server error", details: error.message });
-  }
+        return res.status(200).json({ message: "Sermon deleted successfully" });
+      }),
+      layer,
+    );
 }
+
+const handler = createDeleteHandler();
+export default handler;

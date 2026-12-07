@@ -151,7 +151,7 @@ import type { Sermon } from "../shared/types";
               speaker,
               date,
               durationSeconds: audioDuration,
-              contentType: file.type || "audio/mpeg",
+              contentType: "audio/mpeg",
               fileSize: file.size,
             }),
           });
@@ -201,7 +201,7 @@ import type { Sermon } from "../shared/types";
             });
 
             putXhr.open("PUT", uploadUrl);
-            putXhr.setRequestHeader("Content-Type", file.type || "audio/mpeg");
+            putXhr.setRequestHeader("Content-Type", "audio/mpeg");
             putXhr.send(file);
           });
 

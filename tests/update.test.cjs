@@ -1,17 +1,31 @@
 const assert = require("node:assert/strict");
 const { test, beforeEach } = require("node:test");
+const { Effect, Layer, Redacted } = require("effect");
 
-process.env.ADMIN_PASSWORD = "test-only-password";
-process.env.R2_PUBLIC_URL = "https://audio.example.test";
-process.env.R2_BUCKET_NAME = "test-bucket";
+const {
+  AuthService,
+  resetRateLimits,
+  setSessionCookie,
+} = require("../dist/lib/auth.js");
+const { AppConfig } = require("../dist/lib/config.js");
+const { RedactingLoggerLayer } = require("../dist/lib/logger.js");
+const { R2Storage, makeR2StorageService } = require("../dist/lib/r2.js");
+const { createUpdateHandler } = require("../dist/api/update.js");
+const { createSermonsHandler } = require("../dist/api/sermons.js");
+const { createFeedHandler } = require("../dist/api/feed.js");
+const { createDeleteHandler } = require("../dist/api/delete.js");
+const {
+  createUploadCompleteHandler,
+} = require("../dist/api/upload-complete.js");
 
-const storage = require("../dist/lib/r2.js");
-const update = require("../dist/api/update.js").default;
-const list = require("../dist/api/sermons.js").default;
-const feed = require("../dist/api/feed.js").default;
-const remove = require("../dist/api/delete.js").default;
-const complete = require("../dist/api/upload-complete.js").default;
-const { setSessionCookie } = require("../dist/lib/auth.js");
+const TEST_PASSWORD = "test-only-password";
+const TEST_PUBLIC_URL = "https://audio.example.test";
+const TEST_BUCKET = "test-bucket";
+
+process.env.ADMIN_PASSWORD = TEST_PASSWORD;
+process.env.ADMIN_SESSION_SECRET = TEST_PASSWORD;
+process.env.R2_PUBLIC_URL = TEST_PUBLIC_URL;
+process.env.R2_BUCKET_NAME = TEST_BUCKET;
 
 const original = {
   id: "existing-sermon",
@@ -20,10 +34,15 @@ const original = {
   date: "2026-08-30T10:30:00.000Z",
   description: "Original description",
   keywords: ["romans"],
-  audioUrl: `${process.env.R2_PUBLIC_URL}/sermons/original.mp3`,
+  audioUrl: `${TEST_PUBLIC_URL}/sermons/original.mp3`,
   audioFileSize: 1234,
   durationSeconds: 600,
   createdAt: "2026-08-30T12:00:00.000Z",
+};
+const another = {
+  ...original,
+  id: "another-sermon",
+  audioUrl: `${TEST_PUBLIC_URL}/sermons/another.mp3`,
 };
 const changes = {
   id: original.id,
@@ -34,66 +53,104 @@ const changes = {
   keywords: [" acts ", "", "faith"],
   durationSeconds: 700,
 };
+
 let stored;
 let commands;
 let failWrite;
 let audioMetadata;
 let version;
 let beforeWrite;
+let mockS3Client;
+let testLayer;
+let update;
+let list;
+let feed;
+let remove;
+let complete;
 
 beforeEach(() => {
-  stored = [{ ...original }, { ...original, id: "another-sermon" }];
+  resetRateLimits();
+  stored = [{ ...original }, { ...another }];
   commands = [];
   failWrite = false;
   version = 1;
   beforeWrite = null;
   audioMetadata = { ContentLength: 4321, ContentType: "audio/mpeg" };
-  storage.r2.send = async (command) => {
-    commands.push(command.constructor.name);
-    if (command.constructor.name === "GetObjectCommand") {
-      const data =
-        command.input.Key === "sermons.json"
-          ? { sermons: stored }
-          : {
-              title: "Test podcast",
-              description: "Test",
-              link: "https://example.test",
-              language: "en",
-              author: "Church",
-              email: "test@example.test",
-              imageUrl: "https://example.test/image.png",
-              category: "Religion",
-              subcategory: "Christianity",
-            };
-      const body = JSON.stringify(data);
-      return {
-        ETag: `"${version}"`,
-        Body: { transformToString: async () => body },
-      };
-    }
-    if (command.constructor.name === "PutObjectCommand") {
-      if (failWrite) throw new Error("Simulated storage failure");
-      assert.equal(command.input.Key, "sermons.json");
-      beforeWrite?.();
-      if (command.input.IfMatch !== `"${version}"`) {
-        throw Object.assign(new Error("Conflict"), {
-          name: "PreconditionFailed",
-          $metadata: { httpStatusCode: 412 },
-        });
+
+  mockS3Client = {
+    async send(command) {
+      commands.push(command.constructor.name);
+      if (command.constructor.name === "GetObjectCommand") {
+        const data =
+          command.input.Key === "sermons.json"
+            ? { sermons: stored }
+            : {
+                title: "Test podcast",
+                description: "Test",
+                link: "https://example.test",
+                language: "en",
+                author: "Church",
+                email: "test@example.test",
+                imageUrl: "https://example.test/image.png",
+                category: "Religion",
+                subcategory: "Christianity",
+              };
+        const body = JSON.stringify(data);
+        return {
+          ETag: `"${version}"`,
+          Body: { transformToString: async () => body },
+        };
       }
-      stored = JSON.parse(command.input.Body).sermons;
-      version++;
-      return {};
-    }
-    if (command.constructor.name === "HeadObjectCommand") {
-      if (audioMetadata instanceof Error) throw audioMetadata;
-      return audioMetadata;
-    }
-    if (command.constructor.name === "DeleteObjectCommand") return {};
-    throw new Error(
-      `Unexpected storage operation: ${command.constructor.name}`,
-    );
+      if (command.constructor.name === "PutObjectCommand") {
+        if (failWrite) throw new Error("Simulated storage failure");
+        assert.equal(command.input.Key, "sermons.json");
+        beforeWrite?.();
+        if (command.input.IfMatch !== `"${version}"`) {
+          throw Object.assign(new Error("Conflict"), {
+            name: "PreconditionFailed",
+            $metadata: { httpStatusCode: 412 },
+          });
+        }
+        stored = JSON.parse(command.input.Body).sermons;
+        version++;
+        return {};
+      }
+      if (command.constructor.name === "HeadObjectCommand") {
+        if (audioMetadata instanceof Error) throw audioMetadata;
+        return audioMetadata;
+      }
+      if (command.constructor.name === "DeleteObjectCommand") return {};
+      throw new Error(
+        `Unexpected storage operation: ${command.constructor.name}`,
+      );
+    },
   };
+
+  const configLayer = AppConfig.testLayer({
+    adminPassword: Redacted.make(TEST_PASSWORD),
+    adminSessionSecret: Redacted.make(TEST_PASSWORD),
+    r2BucketName: TEST_BUCKET,
+    r2PublicUrl: TEST_PUBLIC_URL,
+  });
+
+  const storageService = makeR2StorageService({
+    client: mockS3Client,
+    getBucket: () => TEST_BUCKET,
+    getPublicUrl: () => TEST_PUBLIC_URL,
+  });
+
+  testLayer = Layer.mergeAll(
+    AuthService.layer.pipe(Layer.provide(configLayer)),
+    R2Storage.testLayer(storageService),
+    configLayer,
+    RedactingLoggerLayer,
+  );
+
+  update = createUpdateHandler(testLayer);
+  list = createSermonsHandler(testLayer);
+  feed = createFeedHandler(testLayer);
+  remove = createDeleteHandler(testLayer);
+  complete = createUploadCompleteHandler(testLayer);
 });
 
 async function request(
@@ -101,13 +158,14 @@ async function request(
   {
     body = changes,
     method = "PUT",
-    headers = { authorization: "Bearer test-only-password" },
+    headers = { authorization: `Bearer ${TEST_PASSWORD}` },
     query = {},
   } = {},
 ) {
   const res = {
     statusCode: 200,
     headers: {},
+    headersSent: false,
     status(code) {
       this.statusCode = code;
       return this;
@@ -118,10 +176,16 @@ async function request(
     },
     json(value) {
       this.body = value;
+      this.headersSent = true;
       return this;
     },
     send(value) {
       this.body = value;
+      this.headersSent = true;
+      return this;
+    },
+    end() {
+      this.headersSent = true;
       return this;
     },
   };
@@ -146,6 +210,8 @@ test("updates metadata, preserves identity/audio/order, and appears in list and 
   assert.deepEqual(commands, ["GetObjectCommand", "PutObjectCommand"]);
   const listing = await request(list, { method: "GET", query: { limit: "1" } });
   assert.equal(listing.body.sermons[0].title, changes.title);
+  assert.equal(listing.body.total, 2);
+  assert.equal(listing.body.hasMore, true);
   const rss = await request(feed, { method: "GET" });
   assert.equal(rss.statusCode, 200);
   assert.match(rss.body, /Updated &amp; &lt;title&gt;/);
@@ -208,7 +274,7 @@ test("returns 404 for a deleted or unknown sermon", async () => {
 });
 
 test("replaces audio only after verifying the uploaded object and retains the episode ID", async () => {
-  const audioUrl = `${process.env.R2_PUBLIC_URL}/sermons/replacement.mp3`;
+  const audioUrl = `${TEST_PUBLIC_URL}/sermons/replacement.mp3`;
   const result = await request(update, {
     body: JSON.stringify({ ...changes, audioUrl, audioFileSize: 4321 }),
   });
@@ -228,14 +294,14 @@ test("rejects external, incomplete, oversized and unsafe replacement audio", asy
   for (const replacement of [
     { audioUrl: "https://other.example/audio.mp3", audioFileSize: 10 },
     {
-      audioUrl: `${process.env.R2_PUBLIC_URL}/sermons/../private.mp3`,
+      audioUrl: `${TEST_PUBLIC_URL}/sermons/../private.mp3`,
       audioFileSize: 10,
     },
     {
-      audioUrl: `${process.env.R2_PUBLIC_URL}/sermons/new.mp3`,
+      audioUrl: `${TEST_PUBLIC_URL}/sermons/new.mp3`,
       audioFileSize: 201 * 1024 * 1024,
     },
-    { audioUrl: `${process.env.R2_PUBLIC_URL}/sermons/new.mp3` },
+    { audioUrl: `${TEST_PUBLIC_URL}/sermons/new.mp3` },
     { audioFileSize: 10 },
   ])
     assert.equal(
@@ -249,7 +315,7 @@ test("rejects external, incomplete, oversized and unsafe replacement audio", asy
 test("does not change metadata when replacement audio is missing or mismatched", async () => {
   const body = {
     ...changes,
-    audioUrl: `${process.env.R2_PUBLIC_URL}/sermons/new.mp3`,
+    audioUrl: `${TEST_PUBLIC_URL}/sermons/new.mp3`,
     audioFileSize: 4321,
   };
   for (const metadata of [
@@ -328,6 +394,10 @@ test("a concurrent deletion is not resurrected by an edit", async () => {
 });
 
 test("upload completion cannot overwrite a concurrent edit", async () => {
+  audioMetadata = {
+    ContentLength: original.audioFileSize,
+    ContentType: "audio/mpeg",
+  };
   beforeWrite = () => {
     stored[0].title = "Concurrent edit";
     version++;
@@ -374,15 +444,21 @@ test("deletion saves metadata before removing audio", async () => {
 
 test("creating the first sermons file is conditional on it still being absent", async () => {
   const writes = [];
-  storage.r2.send = async (command) => {
-    if (command.constructor.name === "GetObjectCommand")
-      throw Object.assign(new Error("Missing"), { name: "NoSuchKey" });
-    writes.push(command.input);
-    return {};
-  };
-  const snapshot = await storage.getSermonsSnapshot();
+  const service = makeR2StorageService({
+    client: {
+      async send(command) {
+        if (command.constructor.name === "GetObjectCommand")
+          throw Object.assign(new Error("Missing"), { name: "NoSuchKey" });
+        writes.push(command.input);
+        return {};
+      },
+    },
+    getBucket: () => TEST_BUCKET,
+    getPublicUrl: () => TEST_PUBLIC_URL,
+  });
+  const snapshot = await Effect.runPromise(service.getSermonsSnapshot());
   assert.deepEqual(snapshot, { sermons: [], etag: null });
-  await storage.putSermons([original], snapshot.etag);
+  await Effect.runPromise(service.putSermons([original], snapshot.etag));
   assert.equal(writes[0].IfNoneMatch, "*");
   assert.equal(writes[0].IfMatch, undefined);
 });
