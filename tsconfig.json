@@ -1,13 +1,15 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
-    "module": "ES2020",
-    "moduleResolution": "node",
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
     "strict": true,
-    "outDir": "public/js",
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
     "rootDir": ".",
-    "lib": ["ES2020", "DOM"],
-    "isolatedModules": true
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "isolatedModules": true,
+    "skipLibCheck": true
   },
   "include": ["src/**/*.ts", "shared/**/*.ts"]
 }

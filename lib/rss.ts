@@ -83,9 +83,11 @@ ${keywordsXml}    </item>`;
       <itunes:email>${escapeXml(meta.email)}</itunes:email>
     </itunes:owner>
     <itunes:image href="${escapeXml(meta.imageUrl)}"/>
-    <itunes:category text="${escapeXml(meta.category)}">
-      <itunes:category text="${escapeXml(meta.subcategory)}"/>
-    </itunes:category>
+    <itunes:category text="${escapeXml(meta.category)}">${
+      meta.subcategory
+        ? `\n      <itunes:category text="${escapeXml(meta.subcategory)}"/>\n    `
+        : ""
+    }</itunes:category>
     <itunes:explicit>false</itunes:explicit>
     <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml"/>
 ${items}

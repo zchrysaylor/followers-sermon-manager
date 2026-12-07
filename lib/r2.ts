@@ -37,7 +37,7 @@ export async function getSermonsSnapshot(): Promise<{
     const data: SermonsData = body ? JSON.parse(body) : { sermons: [] };
     // R2 supplies the object version as an ETag. Never write unconditionally.
     if (!response.ETag) throw new Error("Missing sermons ETag");
-    return { sermons: data.sermons || [], etag: response.ETag };
+    return { sermons: [...(data.sermons || [])], etag: response.ETag };
   } catch (error: any) {
     if (error.name === "NoSuchKey") {
       return { sermons: [], etag: null };

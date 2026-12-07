@@ -1,26 +1,32 @@
 {
   "name": "sermon-manager",
   "private": true,
-  "packageManager": "bun@1.0.0",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
-    "dev:ts": "tsc --watch",
-    "build": "tsc",
-    "check": "tsc && tsc -p tsconfig.api.json && node --test tests/*.test.cjs",
-    "test": "tsc -p tsconfig.api.json && node --test tests/*.test.cjs",
+    "dev:ts": "tsc --noEmit --watch",
+    "build:ui": "rm -rf public/js && bun build src/upload.ts src/sermons.ts src/embed.ts --outdir public/js/src --target browser --format esm --splitting --minify",
+    "build": "tsc --noEmit && bun run build:ui",
+    "build:api": "tsc -p tsconfig.api.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "bun run build:api && node --test tests/*.test.cjs",
+    "check": "bun run build && bun run format:check && bun run test",
     "deploy": "vercel --prod",
     "deploy:cloud": "vercel --prod --yes --token=\"$VERCEL_TOKEN\""
   },
   "devDependencies": {
-    "@types/busboy": "^1.5.0",
-    "@types/node": "^20.0.0",
+    "@types/node": "^22.0.0",
     "@vercel/node": "^3.0.0",
     "prettier": "3.8.1",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "vercel": "^59.23.2"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1002.0",
     "@aws-sdk/s3-request-presigner": "3.1002.0",
-    "busboy": "^1.6.0",
-    "vercel": "^59.23.2"
+    "effect": "4.2.1"
   }
 }

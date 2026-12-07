@@ -1,38 +1,31 @@
 {
   "bunVersion": "1.x",
   "framework": null,
-  "buildCommand": "tsc",
+  "buildCommand": "bun run build",
   "outputDirectory": "public",
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/$1" }],
   "headers": [
     {
-      "source": "/api/feed",
+      "source": "/(.*)",
       "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
         {
-          "key": "Content-Type",
-          "value": "application/rss+xml; charset=utf-8"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "s-maxage=300, stale-while-revalidate=600"
-        },
-        { "key": "Access-Control-Allow-Origin", "value": "*" }
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
       ]
     },
     {
-      "source": "/api/sermons",
+      "source": "/((?!embed\\.html$).*)",
       "headers": [
-        { "key": "Content-Type", "value": "application/json" },
-        {
-          "key": "Cache-Control",
-          "value": "s-maxage=60, stale-while-revalidate=120"
-        },
-        { "key": "Access-Control-Allow-Origin", "value": "*" }
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
       ]
     },
     {
       "source": "/embed.html",
-      "headers": [{ "key": "X-Frame-Options", "value": "ALLOWALL" }]
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "frame-ancestors *" }
+      ]
     }
   ]
 }

@@ -1,5 +1,7 @@
 .vercel
-.env.local
+.env
+.env.*
+!.env.example
 node_modules/
 public/js
 dist/

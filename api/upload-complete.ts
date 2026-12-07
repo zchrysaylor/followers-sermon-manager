@@ -95,7 +95,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       audioFileSize: size,
       durationSeconds: Math.round(duration),
       createdAt: new Date().toISOString(),
-      keywords: keywords && Array.isArray(keywords) ? keywords : undefined,
+      ...(keywords && Array.isArray(keywords) ? { keywords } : {}),
     };
 
     safeLog("UPLOAD_COMPLETE", "Saving sermon:", sermon.id);
