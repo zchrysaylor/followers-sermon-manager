@@ -511,7 +511,9 @@ test("R2Storage decodes legacy sermons.json resiliently and maps AWS errors to t
     etag: '"v2"',
   });
 
-  // Mixed legacy records: null keywords normalized, non-string keywords filtered, one corrupt entry skipped
+  // Mixed legacy records: null keywords normalized, non-string keywords filtered,
+  // extra unknown properties preserved; read-only getSermons skips corrupt entry
+  // while write-side getSermonsSnapshot refuses to drop corrupt records!
   sermonsPayload = {
     sermons: [
       {
@@ -525,6 +527,7 @@ test("R2Storage decodes legacy sermons.json resiliently and maps AWS errors to t
         durationSeconds: 300,
         createdAt: "2026-02-09T00:00:00.000Z",
         keywords: null,
+        legacyExtraField: "keep-me",
       },
       {
         id: "valid-2",
@@ -541,10 +544,27 @@ test("R2Storage decodes legacy sermons.json resiliently and maps AWS errors to t
       { id: "corrupt-missing-fields" },
     ],
   };
-  const legacySnapshot = await Effect.runPromise(service.getSermonsSnapshot());
-  assert.equal(legacySnapshot.sermons.length, 2);
-  assert.equal(legacySnapshot.sermons[0].keywords, undefined);
-  assert.deepEqual(legacySnapshot.sermons[1].keywords, ["acts", "grace"]);
+  const readOnlyList = await Effect.runPromise(service.getSermons());
+  assert.equal(readOnlyList.length, 2);
+  assert.equal(readOnlyList[0].keywords, undefined);
+  assert.equal(readOnlyList[0].legacyExtraField, "keep-me");
+  assert.deepEqual(readOnlyList[1].keywords, ["acts", "grace"]);
+
+  // Write snapshot refuses to proceed when corrupt records would otherwise be dropped
+  const corruptSnapshotExit = await Effect.runPromiseExit(
+    service.getSermonsSnapshot(),
+  );
+  assert.equal(Exit.isFailure(corruptSnapshotExit), true);
+  assert.equal(
+    Cause.findErrorOption(corruptSnapshotExit.cause).value?._tag,
+    "R2StorageError",
+  );
+
+  // Without corrupt records, write snapshot succeeds and preserves extra fields
+  sermonsPayload = { sermons: sermonsPayload.sermons.slice(0, 2) };
+  const cleanSnapshot = await Effect.runPromise(service.getSermonsSnapshot());
+  assert.equal(cleanSnapshot.sermons.length, 2);
+  assert.equal(cleanSnapshot.sermons[0].legacyExtraField, "keep-me");
 
   // 409 ConditionalRequestConflict -> SermonsConflictError
   const conflictExit = await Effect.runPromiseExit(

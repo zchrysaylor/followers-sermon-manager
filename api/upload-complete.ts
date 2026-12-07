@@ -49,9 +49,13 @@ export function createUploadCompleteHandler(
         }
 
         const audio = yield* storage.headAudioObject(audioKey);
+        const normalizedContentType = audio.contentType
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase();
         if (
           audio.contentLength !== input.audioFileSize ||
-          audio.contentType !== CANONICAL_AUDIO_CONTENT_TYPE
+          normalizedContentType !== CANONICAL_AUDIO_CONTENT_TYPE
         ) {
           return yield* new AudioObjectMismatchError({
             message: "Uploaded audio does not match the expected file",

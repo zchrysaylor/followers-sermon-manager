@@ -80,9 +80,13 @@ export function createUpdateHandler(
 
         if (audioKey !== undefined) {
           const audio = yield* storage.headAudioObject(audioKey);
+          const normalizedContentType = audio.contentType
+            ?.split(";")[0]
+            ?.trim()
+            .toLowerCase();
           if (
             audio.contentLength !== input.audioFileSize ||
-            audio.contentType !== CANONICAL_AUDIO_CONTENT_TYPE
+            normalizedContentType !== CANONICAL_AUDIO_CONTENT_TYPE
           ) {
             return yield* new AudioObjectMismatchError({
               message: "Replacement audio does not match the uploaded file",

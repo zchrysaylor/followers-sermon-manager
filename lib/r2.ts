@@ -132,104 +132,129 @@ export function makeR2StorageService(options: {
 }): R2StorageService {
   const { client, getBucket, getPublicUrl } = options;
 
+  const readSermonsRaw = Effect.fnUntraced(function* (
+    operation: string,
+    allowPartialOnCorrupt: boolean,
+  ): Effect.fn.Return<SermonsSnapshot, R2StorageError> {
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        client.send(
+          new GetObjectCommand({
+            Bucket: getBucket(),
+            Key: "sermons.json",
+          }),
+        ),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.catch((cause) =>
+        isNotFoundAwsError(cause)
+          ? Effect.succeed(null)
+          : Effect.fail(
+              new R2StorageError({
+                operation,
+                cause,
+              }),
+            ),
+      ),
+    );
+
+    if (response === null) {
+      return { sermons: [], etag: null };
+    }
+
+    if (!response.ETag) {
+      return yield* new R2StorageError({
+        operation,
+        cause: new Error("Missing sermons ETag"),
+      });
+    }
+
+    const body = yield* Effect.tryPromise({
+      try: async () => (await response.Body?.transformToString()) ?? "",
+      catch: (cause) =>
+        new R2StorageError({
+          operation: `${operation}.readBody`,
+          cause,
+        }),
+    });
+
+    if (!body) {
+      return { sermons: [], etag: response.ETag };
+    }
+
+    const parsedJson = yield* Effect.try({
+      try: () => JSON.parse(body) as unknown,
+      catch: (cause) =>
+        new R2StorageError({
+          operation: `${operation}.parseJson`,
+          cause,
+        }),
+    });
+
+    if (!Predicate.isObject(parsedJson) || Array.isArray(parsedJson)) {
+      return yield* new R2StorageError({
+        operation: `${operation}.decode`,
+        cause: new Error("sermons.json root must be an object"),
+      });
+    }
+
+    const rawSermons = (parsedJson as { sermons?: unknown }).sermons;
+    if (rawSermons === undefined || rawSermons === null) {
+      return { sermons: [], etag: response.ETag };
+    }
+    if (!Array.isArray(rawSermons)) {
+      return yield* new R2StorageError({
+        operation: `${operation}.decode`,
+        cause: new Error("sermons.json sermons field must be an array"),
+      });
+    }
+
+    const sermons: Array<Sermon> = [];
+    let skippedCount = 0;
+    for (const entry of rawSermons) {
+      const normalized = normalizeLegacySermonEntry(entry);
+      const decoded = decodeSermonOption(normalized);
+      if (decoded._tag === "Some") {
+        // Preserve any unknown extra properties on legacy records so writes
+        // never silently strip fields added outside this schema.
+        const preserved =
+          Predicate.isObject(normalized) && !Array.isArray(normalized)
+            ? ({
+                ...(normalized as Record<string, unknown>),
+                ...decoded.value,
+              } as Sermon)
+            : decoded.value;
+        sermons.push(preserved);
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    if (skippedCount > 0) {
+      if (!allowPartialOnCorrupt) {
+        return yield* new R2StorageError({
+          operation: `${operation}.decode`,
+          cause: new Error(
+            `Refusing write snapshot: ${skippedCount} sermon record(s) in sermons.json failed validation`,
+          ),
+        });
+      }
+      yield* Effect.logWarning(
+        `Skipped ${skippedCount} invalid sermon record(s) in sermons.json`,
+      );
+    }
+
+    return { sermons, etag: response.ETag };
+  });
+
   const getSermonsSnapshotEffect = Effect.fn("R2Storage.getSermonsSnapshot")(
     function* (): Effect.fn.Return<SermonsSnapshot, R2StorageError> {
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          client.send(
-            new GetObjectCommand({
-              Bucket: getBucket(),
-              Key: "sermons.json",
-            }),
-          ),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.catch((cause) =>
-          isNotFoundAwsError(cause)
-            ? Effect.succeed(null)
-            : Effect.fail(
-                new R2StorageError({
-                  operation: "getSermonsSnapshot",
-                  cause,
-                }),
-              ),
-        ),
-      );
-
-      if (response === null) {
-        return { sermons: [], etag: null };
-      }
-
-      if (!response.ETag) {
-        return yield* new R2StorageError({
-          operation: "getSermonsSnapshot",
-          cause: new Error("Missing sermons ETag"),
-        });
-      }
-
-      const body = yield* Effect.tryPromise({
-        try: async () => (await response.Body?.transformToString()) ?? "",
-        catch: (cause) =>
-          new R2StorageError({
-            operation: "getSermonsSnapshot.readBody",
-            cause,
-          }),
-      });
-
-      if (!body) {
-        return { sermons: [], etag: response.ETag };
-      }
-
-      const parsedJson = yield* Effect.try({
-        try: () => JSON.parse(body) as unknown,
-        catch: (cause) =>
-          new R2StorageError({
-            operation: "getSermonsSnapshot.parseJson",
-            cause,
-          }),
-      });
-
-      if (!Predicate.isObject(parsedJson) || Array.isArray(parsedJson)) {
-        return yield* new R2StorageError({
-          operation: "getSermonsSnapshot.decode",
-          cause: new Error("sermons.json root must be an object"),
-        });
-      }
-
-      const rawSermons = (parsedJson as { sermons?: unknown }).sermons;
-      if (rawSermons === undefined || rawSermons === null) {
-        return { sermons: [], etag: response.ETag };
-      }
-      if (!Array.isArray(rawSermons)) {
-        return yield* new R2StorageError({
-          operation: "getSermonsSnapshot.decode",
-          cause: new Error("sermons.json sermons field must be an array"),
-        });
-      }
-
-      const sermons: Array<Sermon> = [];
-      let skippedCount = 0;
-      for (const entry of rawSermons) {
-        const decoded = decodeSermonOption(normalizeLegacySermonEntry(entry));
-        if (decoded._tag === "Some") {
-          sermons.push(decoded.value);
-        } else {
-          skippedCount += 1;
-        }
-      }
-
-      if (skippedCount > 0) {
-        yield* Effect.logWarning(
-          `Skipped ${skippedCount} invalid sermon record(s) in sermons.json`,
-        );
-      }
-
-      return { sermons, etag: response.ETag };
+      return yield* readSermonsRaw("getSermonsSnapshot", false);
     },
   );
 
   const getSermonsEffect = Effect.fn("R2Storage.getSermons")(function* () {
-    const snapshot = yield* getSermonsSnapshotEffect();
+    const snapshot = yield* readSermonsRaw("getSermons", true);
     return snapshot.sermons;
   });
 
