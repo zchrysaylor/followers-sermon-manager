@@ -369,5 +369,5 @@ test("generateRssFeed omits nested subcategory when missing", () => {
     imageUrl: "https://example.test/cover.jpg",
     category: "Religion",
   });
-  assert.match(xml, /<itunes:category text="Religion"><\/itunes:category>/);
+  assert.match(xml, /<itunes:category text="Religion"\/>/);
 });

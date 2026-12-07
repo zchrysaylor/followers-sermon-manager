@@ -78,8 +78,8 @@ export const SermonSchema = Schema.Struct({
   speaker: Schema.String,
   date: Schema.String,
   audioUrl: Schema.String,
-  audioFileSize: Schema.Number,
-  durationSeconds: Schema.Number,
+  audioFileSize: Schema.Finite,
+  durationSeconds: Schema.Finite,
   createdAt: Schema.String,
   keywords: Schema.optionalKey(Schema.Array(Schema.String)),
 });
