@@ -2,8 +2,12 @@
 
 ## Commands
 
-- `bun run dev:ts` — watch the frontend TypeScript configuration.
-- `bun run test` — run `tsc -p tsconfig.api.json`, then `node --test tests/*.test.cjs`.
+- `bun run dev:ts` — watch the frontend TypeScript configuration (`tsc --noEmit --watch`).
+- `bun run build` — typecheck frontend and bundle Effect UI into `public/js/src/`.
+- `bun run build:api` — compile API, server libraries, and shared TypeScript (`tsc -p tsconfig.api.json`).
+- `bun run test` — compile the API, run backend tests (`node --test tests/*.test.cjs`), and run Effect UI tests (`bun test tests/*.test.ts`).
+- `bun run format` / `bun run format:check` — format or verify Prettier code style.
+- `bun run check` — run `build`, `format:check`, and `test`.
 - `bun run deploy` — deploy a linked, authenticated local checkout to production.
 - `bun run deploy:cloud` — deploy non-interactively from Codex Cloud using `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID`.
 

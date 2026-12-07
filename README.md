@@ -1,44 +1,71 @@
 # Sermon Manager
 
-A self-hosted sermon management application deployed on Vercel that allows a church pastor to upload sermons via a simple web form. The application automatically:
+A self-hosted sermon management application built with **Effect v4** and **Effect UI**, deployed on Vercel with Cloudflare R2 storage. It allows a church pastor to upload, edit, and organize sermons via a simple web interface and automatically:
 
-1. Stores audio files in Cloudflare R2
-2. Generates a podcast-spec RSS feed that Spotify, Apple Podcasts, and other platforms consume
-3. Displays sermons on the church's Squarespace website via an embeddable player
+1. Stores MP3 audio files in Cloudflare R2 via direct presigned uploads
+2. Generates a podcast-spec RSS feed (`GET`/`HEAD /api/feed`) for Apple Podcasts, Spotify, YouTube Music, and other podcast apps
+3. Displays sermons on the church's website via an embeddable player (`/embed.html`)
 
 ## Tech Stack
 
-- **Language:** TypeScript
-- **Frontend:** Static HTML + TypeScript (compiled with `tsc`)
-- **Backend:** Vercel serverless functions (API routes)
-- **Audio Storage:** Cloudflare R2 (S3-compatible)
-- **Metadata Storage:** A `sermons.json` file stored in R2
-- **Deployment:** Vercel (free tier)
+- **Language:** TypeScript (`strict` + `exactOptionalPropertyTypes`)
+- **Framework:** Effect v4 (`effect@4.2.1`) and Effect UI (`effect/ui`, `effect/ui/html`, `effect/ui/kit`)
+- **Frontend Bundler:** Bun (`bun build` with ESM code splitting to `public/js/src/`)
+- **Backend:** Vercel serverless functions (`@vercel/node`, Node `>=22.12.0`)
+- **Storage:** Cloudflare R2 (S3-compatible) for audio files, `sermons.json`, and `podcastMeta.json`
+- **Deployment:** Vercel
 
 ## Project Structure
 
 ```
 sermon-manager/
-├── public/                     # Static frontend
-│   ├── index.html              # Upload form page
-│   ├── sermons.html            # Public sermon listing
-│   ├── embed.html              # Embeddable player
+├── public/                        # Static frontend shells & assets
+│   ├── index.html                 # Admin login & upload page mount
+│   ├── sermons.html               # Admin sermon list, edit & delete mount
+│   ├── embed.html                 # Public embeddable player mount
 │   ├── css/styles.css
-│   └── js/                     # Compiled JS output
-├── src/                        # Frontend TypeScript source
-│   ├── upload.ts
+│   └── js/                        # Bundled JS output (gitignored)
+├── src/                           # Frontend Effect UI source
+│   ├── upload.ts                  # Upload page browser entrypoint
+│   ├── sermons.ts                 # Sermons page browser entrypoint
+│   ├── embed.ts                   # Embed page browser entrypoint
+│   ├── pages/
+│   │   ├── UploadApp.ts
+│   │   ├── SermonsApp.ts
+│   │   └── EmbedApp.ts
+│   ├── components/
+│   │   └── SermonCard.ts
+│   └── services/
+│       ├── api.ts
+│       └── browser.ts
+├── api/                           # Vercel serverless functions (Effect v4)
+│   ├── login.ts
+│   ├── logout.ts
+│   ├── session.ts
+│   ├── upload-url.ts
+│   ├── upload-complete.ts
+│   ├── update.ts
+│   ├── delete.ts
 │   ├── sermons.ts
-│   └── embed.ts
-├── api/                        # Vercel serverless functions
-│   ├── upload.ts
-│   ├── feed.ts
-│   ├── sermons.ts
-│   └── delete.ts
-├── lib/                        # Shared server-side utilities
-│   ├── r2.ts
-│   ├── rss.ts
+│   └── feed.ts
+├── lib/                           # Effect v4 server services
 │   ├── auth.ts
+│   ├── config.ts
+│   ├── errors.ts
+│   ├── http.ts
+│   ├── logger.ts
+│   ├── r2.ts
+│   └── rss.ts
+├── shared/                        # Shared Effect schemas & pure helpers
+│   ├── format.ts
+│   ├── schemas.ts
 │   └── types.ts
+├── tests/                         # Backend (node:test) & Effect UI (bun:test)
+│   ├── shared.test.cjs
+│   ├── lib.test.cjs
+│   ├── api.test.cjs
+│   ├── update.test.cjs
+│   └── ui.test.ts
 ├── package.json
 ├── tsconfig.json
 ├── tsconfig.api.json
@@ -49,21 +76,17 @@ sermon-manager/
 
 ### 1. Cloudflare R2 Setup
 
-1. Create a Cloudflare account (free) at https://cloudflare.com
+1. Create a Cloudflare account at https://cloudflare.com
 2. Go to **R2** in the Cloudflare dashboard
 3. Create a bucket named `sermons`
 4. Enable **Public Access** on the bucket (this generates a `pub-xxx.r2.dev` URL)
-5. Go to **Manage R2 API Tokens** and create a new API token with:
-   - **Permission:** Read & Write
-   - **TTL:** No expiration (or set as needed)
-6. Copy the **Access Key ID** and **Secret Access Key**
-7. Copy your **Account ID** from the R2 overview page
-8. Upload a podcast cover image to your bucket as `cover.jpg`:
-   - Must be square, at least 1400x1400px, max 3000x3000px (Apple Podcast requirement)
+5. Go to **Manage R2 API Tokens** and create a new API token with **Read & Write** permission
+6. Copy the **Access Key ID**, **Secret Access Key**, and **Account ID**
+7. Upload a podcast cover image to your bucket as `cover.jpg` (square, 1400×1400px to 3000×3000px for Apple Podcasts)
 
 ### 2. Initialize Sermons Data
 
-Upload an empty `sermons.json` file to your R2 bucket with the following content:
+Upload an empty `sermons.json` file to your R2 bucket:
 
 ```json
 { "sermons": [] }
@@ -87,9 +110,7 @@ Create a `podcastMeta.json` file in your R2 bucket with your church's informatio
 
 ### 3. Environment Variables
 
-Copy `.env.example` to `.env.local` for local development, then replace every
-placeholder. Set the same values in Vercel's project settings. Do not commit
-`.env.local` or put real credentials in `.env.example`.
+Copy `.env.example` to `.env.local` for local development, then replace every placeholder. Set the same values in Vercel's project settings. Never commit `.env` or `.env.local`.
 
 ```
 R2_ACCOUNT_ID=your_cloudflare_account_id
@@ -97,104 +118,56 @@ R2_ACCESS_KEY_ID=your_r2_access_key
 R2_SECRET_ACCESS_KEY=your_r2_secret_key
 R2_BUCKET_NAME=sermons
 R2_PUBLIC_URL=https://pub-xxxx.r2.dev
+FEED_SELF_URL=https://your-app.vercel.app/api/feed
 ADMIN_PASSWORD=choose_a_strong_password_here
 ADMIN_SESSION_SECRET=choose_a_different_random_string_here
 ```
 
-Use independent strong values for `ADMIN_PASSWORD` and
-`ADMIN_SESSION_SECRET`. The latter signs session cookies and should not be the
-administrator password.
+Use independent strong values for `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` (which signs HMAC-SHA256 session cookies). Set `FEED_SELF_URL` in production so the CDN-cached RSS `<atom:link rel="self">` always uses your canonical domain rather than the request host header.
 
-### 4. Installation & Build
+### 4. Installation, Build & Checks
 
 ```bash
 # Install dependencies
 bun install
 
-# Compile TypeScript to JavaScript
+# Typecheck and bundle the Effect UI frontend
 bun run build
+
+# Run full check suite (frontend build, Prettier check, API build, backend & UI tests)
+bun run check
 ```
 
 ### 5. Local Development
 
 ```bash
-# Install Vercel CLI if you haven't already
-bun install -g vercel
-
-# Run locally
-vercel dev
+# Run locally with Vercel CLI
+bunx vercel dev
 ```
 
 ### Codex Cloud Development
 
-The repository includes an `AGENTS.md` with the project layout, commands,
-coding conventions, and security guidance that Codex automatically uses while
-working in this repository. The lockfile and `packageManager` field identify Bun
-as the package manager.
+The repository includes an `AGENTS.md` with project layout, commands, conventions, and security guidance.
 
-Create a Codex Cloud environment for this repository with the following setup
-script:
+Create a Codex Cloud environment with:
 
 ```bash
 bun install --frozen-lockfile
 ```
 
-No application secrets are needed to compile the project or run the automated
-tests; the tests mock R2. Leave production credentials out of routine Codex
-tasks. If a task explicitly requires live R2 or Vercel access, add only the
-variables from `.env.example` as encrypted environment secrets in the Codex
-Cloud environment. Never paste secret values into a prompt or commit them.
-
-Use this command as the environment's validation command, or ask Codex to run it
-after making changes:
-
-```bash
-bun run check
-```
-
-It compiles both the frontend and API TypeScript configurations before running
-the test suite. For browser testing, `bunx vercel dev` starts the application
-locally; live API requests require the applicable environment variables.
+No application secrets are needed to compile or run automated tests (`bun run check`); tests inject Effect mock layers for R2 and browser APIs.
 
 #### Production deployment from Codex Cloud
 
-Do not put deployment in the Codex setup script: setup runs while preparing the
-environment, not when a reviewed change is ready for release. This repository
-has no staging environment, so every deployment command below immediately
-updates the production website. Codex should deploy only when you explicitly
-ask it to do so.
+Do not put deployment in the setup script. This repository has no staging environment, so every deployment command immediately updates production. Deploy only when explicitly requested after review and merge.
 
-The existing `bun run deploy` command remains appropriate on a linked local
-checkout where `vercel login` has already authenticated the CLI. Bun resolves
-the project-local Vercel executable used by the package script, so `bunx` is not
-needed.
-
-For an unattended Codex Cloud deployment, add these values to the Codex Cloud
-environment rather than committing `.vercel/project.json` or credentials:
-
-- `VERCEL_TOKEN` — an access token for the Vercel account that owns the project.
-- `VERCEL_ORG_ID` — the team or user ID recorded by `vercel link`.
-- `VERCEL_PROJECT_ID` — the project ID recorded by `vercel link`.
-
-Keep `VERCEL_TOKEN` as an encrypted secret. The two IDs can be regular
-environment variables. The task environment must also allow outbound network
-access to Vercel. After the change has been reviewed and you have explicitly
-requested a production release, Codex can run:
-
-```bash
-bun run deploy:cloud
-```
-
-The cloud-specific script supplies the token and accepts Vercel's setup prompts
-non-interactively. `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` identify the existing
-project, preventing the unattended command from creating or selecting a
-different project.
+- Local linked checkout: `bun run deploy`
+- Unattended Codex Cloud (with encrypted `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`): `bun run deploy:cloud`
 
 ### 6. Deployment
 
 ```bash
-# Deploy to Vercel
-vercel --prod
+bun run deploy
 ```
 
 Or connect your GitHub repository to Vercel for automatic deployments on push.
@@ -204,17 +177,14 @@ Or connect your GitHub repository to Vercel for automatic deployments on push.
 ### Uploading Sermons
 
 1. Visit `https://your-app.vercel.app/index.html`
-2. Enter the admin password (same as `ADMIN_PASSWORD` env var)
-3. Fill in the sermon details and upload an MP3 file
-4. The audio duration is automatically calculated client-side
-
-Note: uploads are performed directly from the browser to Cloudflare R2 using a presigned URL. This avoids Vercel request body limits on the Hobby plan.
+2. Enter the admin password (`ADMIN_PASSWORD`)
+3. Fill in the sermon details (including optional comma-separated tags) and select an MP3 file
+4. Audio duration is read client-side via `<audio>` metadata without decoding the entire file into memory
+5. Uploads stream directly to Cloudflare R2 using a presigned URL (`audio/mpeg`) with live progress and automatic retry reuse if a save conflict (`409`) or session timeout (`401`) occurs
 
 #### Cloudflare R2 CORS
 
-Because the browser uploads directly to R2, you must allow CORS on your R2 bucket for your site origin.
-
-In Cloudflare Dashboard -> R2 -> your bucket -> CORS, add a rule similar to:
+Because the browser uploads directly to R2, configure CORS on your R2 bucket:
 
 ```json
 [
@@ -228,17 +198,13 @@ In Cloudflare Dashboard -> R2 -> your bucket -> CORS, add a rule similar to:
 ]
 ```
 
-### Viewing and Editing Sermons
+### Viewing, Editing, and Deleting Sermons
 
-After logging in, open **View Sermons** to see all sermons with audio players.
+After logging in, open **View Sermons** (`/sermons.html`) to browse sermons with audio playback (playing one sermon automatically pauses others).
 
-Click **Edit**, to the left of **Delete**, to open a form populated with the stored title, speaker, date, description, tags, duration, and current audio. Change the fields and click **Save Changes**, or **Cancel** to discard edits. Editing is only available on this page; the latest sermon on the upload page has no editing controls.
-
-Audio replacement is optional. Choose an MP3 of up to 200MB to replace it; its duration is calculated automatically and the file uploads directly to R2. The sermon keeps its existing ID and creation date. Previous audio files remain available for podcast clients with cached feed URLs.
-
-Saved edits update `sermons.json`, which is used to generate the RSS feed. Cached feeds and podcast apps may take time to refresh.
-
-Overlapping saves are protected by R2 conditional writes. If another upload, edit, or deletion changes the list while your request is saving, it returns a conflict; retry the save. An edit form left open while someone else edits the same sermon still contains its original field values, so reopen it to pick up those changes before editing.
+- **Edit** opens an accessible dialog pre-filled with the sermon's metadata, tags, duration, and current audio. Optional MP3 replacement uploads directly to R2 and verifies the object before updating `sermons.json`.
+- **Delete** opens an accessible confirmation dialog, removes the sermon metadata conditionally before cleaning up R2 audio, and skips audio deletion if another sermon references the same file.
+- Overlapping writes use conditional R2 ETag locking (`IfMatch`/`IfNoneMatch`) and return `409` on conflict.
 
 ### Podcast RSS Feed
 
@@ -251,12 +217,12 @@ https://your-app.vercel.app/api/feed
 Submit this URL to:
 
 - Apple Podcasts: https://podcastsconnect.apple.com
-- Spotify: https://podcasters.spotify.com
-- Google Podcasts
+- Spotify for Creators: https://creators.spotify.com
+- YouTube Music / Podcast directories
 
 ### Embedding in Squarespace
 
-Add an **Embed Block** to your Squarespace page with this code:
+Add an **Embed Block** to your page:
 
 ```html
 <iframe
@@ -269,100 +235,68 @@ Add an **Embed Block** to your Squarespace page with this code:
 </iframe>
 ```
 
-The `limit` parameter controls how many sermons to display (default is 5).
+The `limit` query parameter controls how many sermons to display (`1`–`100`, default `5`).
 
 ## API Endpoints
 
 ### POST /api/login
 
-- Authenticates an admin password and sets an HTTP-only session cookie
+- Authenticates `ADMIN_PASSWORD` (with per-IP rate-limit lockout checked prior to verification) and sets an `HttpOnly; SameSite=Strict` signed session cookie
 - JSON body: `{ "password": "..." }`
-- On success: returns `{ ok: true }`
+- Returns `{ "ok": true }` with `Cache-Control: no-store`
 
 ### POST /api/logout
 
-- Clears the HTTP-only session cookie
-- Returns `{ ok: true }`
+- Clears the session cookie and returns `{ "ok": true }` with `Cache-Control: no-store`
+
+### GET /api/session
+
+- Returns `{ "ok": true }` or `{ "ok": false }` with `Cache-Control: no-store` (or `429` with `Retry-After` if rate-limited)
 
 ### POST /api/upload-url
 
-- Returns a presigned URL for directly uploading audio to R2
-- Requires a valid admin session cookie (set by `POST /api/login`)
-- JSON body fields: `title`, `description`, `speaker`, `date`, `durationSeconds`, `contentType`, `fileSize`
+- Requires admin authentication; validates metadata and MP3 file size (max 200MB) with Effect Schema
+- Returns `{ "id", "key", "uploadUrl", "audioUrl" }` signed for `audio/mpeg`
 
 ### POST /api/upload-complete
 
-- Finalizes an upload by saving sermon metadata to `sermons.json`
-- Requires a valid admin session cookie (set by `POST /api/login`)
-- JSON body fields: `id`, `title`, `description`, `speaker`, `date`, `durationSeconds`, `audioUrl`, `audioFileSize`
-
-### POST /api/upload (legacy)
-
-- Legacy multipart upload endpoint (kept for compatibility)
-- Requires a valid admin session cookie (set by `POST /api/login`)
-- Form data fields: `title`, `description`, `speaker`, `date`, `audio` (MP3 file), `durationSeconds`
-
-### GET /api/feed
-
-- Returns podcast RSS feed
-- Public endpoint, no authentication required
-
-### GET /api/sermons
-
-- Returns list of sermons as JSON
-- Query params: `?page=N&limit=M` for pagination
-- Public endpoint, no authentication required
+- Requires admin authentication; validates `audioUrl` and verifies the uploaded object's `ContentLength` and `ContentType` (`audio/mpeg`) in R2 via `HeadObjectCommand`
+- Inserts the sermon in chronological order (date descending) using conditional ETag writes; idempotent on retries with the same `id` and `audioUrl`
 
 ### PUT /api/update
 
-- Updates an existing sermon without creating a new episode
-- Requires a valid admin session cookie (set by `POST /api/login`)
-- JSON fields: `id`, `title`, `description`, `speaker`, `date`, `durationSeconds`, `keywords` (array; use `[]` to clear tags)
-- Optional replacement fields: `audioUrl`, `audioFileSize`, supplied together after uploading through `/api/upload-url`; the API verifies the uploaded object
-- Returns the updated sermon; unknown IDs return 404 and invalid fields return 400
-- Returns 409 if the sermon list changes during the save, leaving the newer data intact
+- Requires admin authentication; updates an existing sermon while preserving its ID and creation date
+- Optional replacement fields (`audioUrl`, `audioFileSize`) are verified in R2 before saving
+- Returns `404` for unknown IDs, `400` for invalid payloads, and `409` on concurrent write conflict
 
 ### DELETE /api/delete
 
-- Delete a sermon by ID
-- Requires a valid admin session cookie (set by `POST /api/login`)
-- Request body: `{ "id": "sermon-uuid" }`
+- Requires admin authentication; JSON body `{ "id": "sermon-uuid" }`
+- Saves updated `sermons.json` conditionally before deleting the R2 audio object, and verifies key safety and shared-reference checks before deleting from R2
+
+### GET /api/sermons
+
+- Public endpoint returning `{ "sermons", "total", "hasMore" }`
+- Supports `?page=N&limit=M` or `?offset=N&limit=M` (`limit` up to `100`)
+- Sets `Cache-Control` and CORS headers on `200` responses only
+
+### GET & HEAD /api/feed
+
+- Public endpoint returning the podcast RSS 2.0 XML feed (`application/rss+xml; charset=utf-8`)
+- Supports `HEAD` requests and sets `Cache-Control` and CORS headers on `200` responses only
 
 ## Security Notes
 
-- The `ADMIN_PASSWORD` is a simple shared secret. Keep it secure.
-- The app uses an HTTP-only session cookie (not readable by JS) to avoid storing passwords in browser storage.
-- Basic in-memory rate limiting is applied to failed auth attempts.
-- Only authenticated requests can upload, edit, or delete sermons.
-- File uploads are limited to 200MB.
-- Only MP3 files are accepted.
-
-## Development
-
-The project uses:
-
-- **TypeScript** for type safety
-- **Vercel** for serverless hosting
-- **Cloudflare R2** for object storage (S3-compatible)
-- **Busboy** for multipart form parsing
-
-To modify the frontend:
-
-1. Edit files in `src/`
-2. Run `bun run build` to compile to `public/js/`
-
-To modify API routes:
-
-1. Edit files in `api/` or `lib/`
-2. Changes are automatically compiled by Vercel
-
-Run `bun run test` to compile the API and run the update regression tests using Node's built-in test runner. These tests use mocked R2 storage and do not access production data.
+- Admin authentication uses HMAC-SHA256 signed `HttpOnly; SameSite=Strict` cookies (`Secure` over HTTPS) and timing-safe password comparison.
+- Per-IP brute-force lockout is checked before password/Bearer verification (best-effort in-memory per serverless instance).
+- Security headers in `vercel.json` enforce `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, deny framing on admin pages (`X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`), and allow embedding only on `/embed.html` (`Content-Security-Policy: frame-ancestors *`).
+- Frontend rendering uses Effect UI DOM nodes (no `innerHTML`) and validates all audio URLs before binding `src`/`href`.
+- Server logs automatically redact authorization headers, cookies, passwords, secrets, tokens, and AWS presigned URL credentials.
 
 ## Future Enhancements
 
 - YouTube video upload automation
-- Sermon series and tags
-- Search functionality
+- Search and tag filtering UI
 - Analytics dashboard
 
 ## License
