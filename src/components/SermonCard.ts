@@ -1,3 +1,4 @@
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import {
   formatDuration,
@@ -19,7 +20,10 @@ export interface SermonCardOptions<M> {
 
 const DESCRIPTION_TRUNCATION_LENGTH = 150;
 
-export function SermonCardView<M>(h: Html.H<M>, options: SermonCardOptions<M>) {
+export function SermonCardView<M>(
+  h: Html.H<M>,
+  options: SermonCardOptions<M>,
+): View.Content<M> {
   const {
     sermon,
     monthStyle = "long",

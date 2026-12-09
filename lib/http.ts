@@ -11,9 +11,9 @@ import {
 import { AuthService } from "./auth.js";
 import { AppConfig } from "./config.js";
 import {
-  AppConfigError,
   BadRequestError,
   type ApiHandlerError,
+  type AppConfigError,
 } from "./errors.js";
 import { RedactingLoggerLayer } from "./logger.js";
 import { R2Storage } from "./r2.js";

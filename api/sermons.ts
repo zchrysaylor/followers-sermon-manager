@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Effect, type Layer } from "effect";
-import { AppConfigError, BadRequestError } from "../lib/errors.js";
+import { BadRequestError, type AppConfigError } from "../lib/errors.js";
 import {
   AppLiveLayer,
   runVercelHandler,

@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Effect, type Layer } from "effect";
 import { AuthService } from "../lib/auth.js";
-import { AppConfigError, NotFoundError } from "../lib/errors.js";
+import { NotFoundError, type AppConfigError } from "../lib/errors.js";
 import {
   AppLiveLayer,
   decodeRequestBody,

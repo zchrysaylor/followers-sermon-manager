@@ -16,10 +16,10 @@ import {
 } from "../shared/schemas.js";
 import { AppConfig, validateR2Config } from "./config.js";
 import {
-  AppConfigError,
   AudioObjectNotFoundError,
   R2StorageError,
   SermonsConflictError,
+  type AppConfigError,
 } from "./errors.js";
 
 export { SermonsConflictError } from "./errors.js";

@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Effect, type Layer } from "effect";
 import { AppConfig } from "../lib/config.js";
-import { AppConfigError, ServiceUnavailableError } from "../lib/errors.js";
+import { ServiceUnavailableError, type AppConfigError } from "../lib/errors.js";
 import {
   AppLiveLayer,
   resolveFeedSelfUrl,
